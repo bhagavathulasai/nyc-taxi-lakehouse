@@ -2,7 +2,7 @@
 
 A bronze, silver and gold pipeline on Databricks Free Edition. It turns NYC Yellow Taxi trip files (January to June 2026) into a star schema and a dashboard.
 
-**Status:** bronze has run on Databricks with the real files. Silver, gold and the dashboard have not been run yet.
+**Status:** the full pipeline has run on Databricks with the real files, and all quality checks and all 36 tests passed. The dashboard is built.
 
 ## Architecture
 
@@ -29,6 +29,10 @@ flowchart LR
 
 Each layer ends with data quality checks. If a check fails, the job stops and the later layers do not run.
 
+![Job graph with all five tasks succeeded](docs/images/job_run.png)
+
+This run took 3 minutes 13 seconds on serverless compute.
+
 ## Business questions
 
 1. How do trips and revenue change from day to day?
@@ -52,14 +56,38 @@ Bronze holds **22,836,530 trips** from six monthly files, and every file matches
 
 The full results are in [profiling_results.md](docs/profiling_results.md).
 
+## Results
+
+Of the 22,836,530 trips in bronze, 22,585,427 reached gold. The other 251,103 (about 1.1%) are in the rejected table with a reason.
+
+| Question | Answer |
+|---|---|
+| Busiest day | 14 May 2026, with 162,450 trips and $5.25 million in revenue |
+| Quietest day | 23 February 2026, with 25,826 trips |
+| Top pickup zone by revenue | JFK Airport, with 9.83% of revenue. LaGuardia Airport is second with 5.72%. |
+| Top pickup zone by trips, among the 10 highest earners | Upper East Side South, with 1,028,866 trips |
+| Busiest hour | Thursday 6 to 7 p.m., with 10,222 trips on average |
+| Payment | 65.1% credit card, 25.79% Flex Fare, 8.73% cash |
+| Card tips | 21.39% of the fare |
+
+"Revenue" is the total charged to passengers, including taxes, tolls and card tips.
+
+**Reruns are safe.** After running the whole job a second time, silver still had 22,585,427 trips and the rejected table still had 251,103.
+
 ## Dashboard
 
-Screenshots will be added after the first full run.
+**Average trips by weekday and hour** (day 1 is Sunday, day 7 is Saturday)
 
-<!-- After the run, save the screenshots in docs/images/ and move these lines out of this comment:
-![Daily trips and revenue](docs/images/daily_trend.png)
-![Top pickup zones](docs/images/top_zones.png)
-![Demand by weekday and hour](docs/images/demand_heatmap.png)
+![Heatmap of average trips by weekday and hour](docs/images/demand_heatmap.png)
+
+<!-- Waiting for two corrected screenshots. Move these lines out of this comment when they are saved:
+**Daily revenue and its 7-day average**
+
+![Line chart of daily revenue](docs/images/daily_trend.png)
+
+**Top 10 pickup zones by revenue**
+
+![Bar chart of the top pickup zones](docs/images/top_zones.png)
 -->
 
 ## Setup
@@ -123,7 +151,6 @@ docs/profiling_results.md       what profiling found
 - **Silver reads all of bronze on every run.** This is simple but would not suit much larger data.
 - **The period is fixed** to January to June 2026 in `transformations.py` and `05_gold_dimensions.sql`.
 - **Cash tips are not in the data**, so tip analysis covers card payments only.
-- **"Revenue" means the total charged to passengers**, including taxes, tolls and card tips.
 - **Files are uploaded by hand**, because Free Edition restricts internet access. The job has no schedule.
 - **Free Edition** offers serverless compute only, with a usage quota.
 

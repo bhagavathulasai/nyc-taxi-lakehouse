@@ -1,4 +1,4 @@
-# Bronze results, 24 December 2026
+# Pipeline results, 24 December 2026
 
 Results of `01_bronze_load`, `02_bronze_check` and `03_bronze_profile` on Databricks, after loading all six files.
 
@@ -50,8 +50,6 @@ The warning limits (180 minutes, 100 miles, a fare of 500) are well above the 99
 
 ## Checks 12 and 13
 
-**These figures come from a local run on the same six files. Run checks 12 and 13 in Databricks to confirm them.**
-
 **Check 12: the missing drop-off time belongs to vendor 7.** All 284,280 vendor 7 rows have the same pickup and drop-off time, and 279,272 of them have a distance above 0. They are real trips without a usable drop-off time, so rejecting them would have removed a whole vendor.
 
 **Check 13: the vendors report surcharges differently.**
@@ -61,3 +59,50 @@ The warning limits (180 minutes, 100 miles, a fare of 500) are well above the 99
 - For vendor 2, apart from Flex Fare, the parts add up on 13,135,482 of 13,152,377 rows.
 
 So `total_amount` is used for revenue, and the separate charges should not be compared between vendors.
+
+## Full job run
+
+All five tasks succeeded in 3 minutes 13 seconds, so every check in bronze, silver and gold returned 0 problems.
+
+| Stage | Trips |
+|---|---|
+| Bronze | 22,836,530 |
+| Gold | 22,585,427 |
+| Rejected in silver | 251,103 |
+
+The rejected number is bronze minus gold. It can be calculated this way because bronze has no exact duplicates.
+
+**Rerun:** the whole job was run a second time and succeeded in 3 minutes 19 seconds. A row count before and after gave the same result, so the rerun added nothing.
+
+| Table | Before the rerun | After the rerun |
+|---|---|---|
+| `silver.yellow_trips` | 22,585,427 | 22,585,427 |
+| `silver.yellow_trips_rejected` | 251,103 | 251,103 |
+
+## Business query results
+
+**Payment types (question 4)**
+
+| Payment type | Trips | Share | Average total | Tip as a share of the fare |
+|---|---|---|---|---|
+| Credit card | 14,702,809 | 65.10% | 30.16 | 21.39% |
+| Flex Fare | 5,825,642 | 25.79% | 32.87 | not shown |
+| Cash | 1,971,027 | 8.73% | 25.59 | not recorded |
+| No charge | 49,514 | 0.22% | 19.72 | not shown |
+| Dispute | 36,433 | 0.16% | 23.06 | not shown |
+| Unknown | 2 | 0.00% | 0.00 | not shown |
+
+**Top 10 pickup zones by revenue (question 2)**
+
+| Zone | Borough | Trips | Revenue | Share of revenue |
+|---|---|---|---|---|
+| JFK Airport (132) | Queens | 839,336 | 67,528,323.92 | 9.83% |
+| LaGuardia Airport (138) | Queens | 553,001 | 39,316,978.19 | 5.72% |
+| Midtown Center (161) | Manhattan | 922,949 | 25,604,320.81 | 3.73% |
+| Upper East Side South (237) | Manhattan | 1,028,866 | 22,831,212.14 | 3.32% |
+| Upper East Side North (236) | Manhattan | 937,820 | 21,411,551.29 | 3.12% |
+| Times Sq/Theatre District (230) | Manhattan | 637,096 | 19,600,712.22 | 2.85% |
+| Midtown East (162) | Manhattan | 680,738 | 18,023,044.54 | 2.62% |
+| Penn Station/Madison Sq West (186) | Manhattan | 660,857 | 17,861,283.44 | 2.60% |
+| East Chelsea (68) | Manhattan | 562,088 | 16,045,847.25 | 2.34% |
+| Lincoln Square East (142) | Manhattan | 658,776 | 15,792,165.53 | 2.30% |

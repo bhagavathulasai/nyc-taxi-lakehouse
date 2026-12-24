@@ -1,6 +1,6 @@
 # Design: NYC Yellow Taxi medallion pipeline
 
-Status on 2026-12-24: bronze has run on Databricks and its data is profiled. The silver rules are based on those results. Silver, gold and the job have not been run yet.
+Status on 2026-12-24: the full job has run on Databricks and passed its checks. The silver rules are based on the profiling results. The dashboard is built.
 
 What this design is based on:
 
@@ -44,7 +44,7 @@ Gold is fully rebuilt because the source is small and a rebuild is easy to expla
 | `NOT NULL` and `CHECK` | Enforced | Can be used on silver and gold |
 | Primary and foreign keys | Informational only, not enforced | Keys must be tested with queries |
 
-**Confirmed by running it:** volumes and Auto Loader work on Free Edition. The Free Edition pages do not say so directly.
+**Confirmed by running it:** Git folders, volumes, Auto Loader, job deployment and `%pip install pytest` all work on Free Edition. The Free Edition pages do not say so directly.
 
 Auto Loader loads the files. It runs with the `availableNow` trigger, which loads everything that is waiting and then stops. Databricks recommends this trigger on serverless, where time-based triggers are not supported.
 
