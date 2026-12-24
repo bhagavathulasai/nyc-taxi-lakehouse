@@ -99,7 +99,7 @@ stop_if_problems(spark.sql("""
     UNION ALL
     SELECT '5. impossible trips in silver', COUNT(*)
     FROM workspace.silver.yellow_trips
-    WHERE dropoff_datetime <= pickup_datetime
+    WHERE dropoff_datetime < pickup_datetime
        OR trip_distance_miles < 0
        OR fare_amount < 0
        OR total_amount < 0
@@ -114,5 +114,15 @@ display(spark.sql("""
     SELECT reject_reason, COUNT(*) AS total_rows
     FROM workspace.silver.yellow_trips_rejected
     GROUP BY reject_reason
+    ORDER BY total_rows DESC
+"""))
+
+# COMMAND ----------
+
+# How many rows were kept with a warning? NULL means no warning.
+display(spark.sql("""
+    SELECT quality_warning, COUNT(*) AS total_rows
+    FROM workspace.silver.yellow_trips
+    GROUP BY quality_warning
     ORDER BY total_rows DESC
 """))

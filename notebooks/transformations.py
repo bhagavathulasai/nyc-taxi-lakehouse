@@ -3,11 +3,19 @@
 They are kept out of the notebook so that pytest can test them on small made-up data.
 """
 
+from pyspark.sql import Window
 from pyspark.sql import functions as F
 
 # The project covers January to June 2026. PERIOD_END is the first day after it.
 PERIOD_START = "2026-01-01"
 PERIOD_END = "2026-07-01"
+
+# Limits for warnings, chosen after profiling bronze (see docs/profiling_results.md).
+# 99.9% of trips are under 123 minutes, 30 miles and a fare of 145 dollars, so these are far outside normal.
+MAX_MINUTES = 180
+MAX_MILES = 100
+MAX_FARE = 500
+MAX_PASSENGERS = 6
 
 # Every column that comes from the TLC files.
 SOURCE_COLUMNS = [
@@ -30,17 +38,30 @@ def add_trip_id(trips):
 
 
 def add_reject_reason(trips):
-    """Add reject_reason: the first rule that the row breaks, or NULL for a good row."""
+    """Add reject_reason: the first rule that the row breaks, or NULL for a good row.
+
+    A refund is a second row for the same trip with the opposite total, such as 20 and -20.
+    The two rows add up to 0, so both are rejected. Keeping the 20 would overstate revenue.
+    """
     pickup = F.col("tpep_pickup_datetime")
     dropoff = F.col("tpep_dropoff_datetime")
+    total = F.col("total_amount")
+
+    # Rows for the same trip with the same amount, ignoring the minus sign.
+    same_trip_and_amount = Window.partitionBy(
+        "VendorID", "tpep_pickup_datetime", "tpep_dropoff_datetime",
+        "PULocationID", "DOLocationID", F.abs(total),
+    )
+    is_cancelled = (total != 0) & (F.sum(total).over(same_trip_and_amount) == 0)
 
     return trips.withColumn(
         "reject_reason",
         F.when(pickup.isNull() | dropoff.isNull(), "missing pickup or dropoff time")
-        .when(dropoff <= pickup, "dropoff is not after pickup")
+        .when(dropoff < pickup, "dropoff before pickup")
         .when((pickup < PERIOD_START) | (pickup >= PERIOD_END), "pickup outside project period")
         .when(F.col("trip_distance") < 0, "negative distance")
-        .when((F.col("fare_amount") < 0) | (F.col("total_amount") < 0), "negative fare or total"),
+        .when(is_cancelled, "cancelled by a refund")
+        .when((F.col("fare_amount") < 0) | (total < 0), "negative fare or total"),
     )
 
 
@@ -53,6 +74,7 @@ def clean_trips(trips):
     payment = F.col("payment_type")
     passengers = F.col("passenger_count")
     money = "decimal(10,2)"
+    minutes = F.expr("timestampdiff(SECOND, tpep_pickup_datetime, tpep_dropoff_datetime)") / 60
 
     return trips.select(
         "trip_id",
@@ -61,8 +83,8 @@ def clean_trips(trips):
         dropoff.alias("dropoff_datetime"),
         F.to_date(pickup).alias("pickup_date"),
         F.hour(pickup).alias("pickup_hour"),
-        (F.expr("timestampdiff(SECOND, tpep_pickup_datetime, tpep_dropoff_datetime)") / 60)
-        .cast("decimal(10,2)").alias("trip_duration_minutes"),
+        # Vendor 7 sends the same time for pickup and dropoff, so 0 minutes means "not known" (NULL).
+        F.when(minutes > 0, minutes).cast("decimal(10,2)").alias("trip_duration_minutes"),
         # With no otherwise(), a count of 0 becomes NULL.
         F.when(passengers > 0, passengers).cast("int").alias("passenger_count"),
         F.col("trip_distance").alias("trip_distance_miles"),
@@ -88,20 +110,18 @@ def clean_trips(trips):
 
 def add_quality_warning(trips):
     """Add quality_warning to rows we keep but do not fully trust. NULL means no warning."""
-    # A missing amount counts as 0.
-    sum_of_parts = F.expr("""
-        coalesce(fare_amount, 0) + coalesce(extra, 0) + coalesce(mta_tax, 0)
-        + coalesce(tip_amount, 0) + coalesce(tolls_amount, 0) + coalesce(improvement_surcharge, 0)
-        + coalesce(congestion_surcharge, 0) + coalesce(airport_fee, 0) + coalesce(cbd_congestion_fee, 0)
-    """)
     # Takes "2026-01" out of "yellow_tripdata_2026-01.parquet".
     file_month = F.substring("source_file", 17, 7)
 
     return trips.withColumn(
         "quality_warning",
         F.when(F.col("trip_distance_miles") == 0, "zero distance")
+        .when(F.col("trip_distance_miles") > MAX_MILES, "very long distance")
+        .when(F.col("trip_duration_minutes").isNull(), "no duration")
+        .when(F.col("trip_duration_minutes") > MAX_MINUTES, "very long duration")
         .when(F.col("fare_amount") == 0, "zero fare")
-        .when(F.abs(F.col("total_amount") - sum_of_parts) > 0.01, "total does not equal its parts")
+        .when(F.col("fare_amount") > MAX_FARE, "very high fare")
+        .when(F.col("passenger_count") > MAX_PASSENGERS, "too many passengers")
         .when(F.date_format("pickup_datetime", "yyyy-MM") != file_month, "pickup not in file month"),
     )
 

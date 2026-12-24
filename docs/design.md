@@ -1,13 +1,13 @@
 # Design: NYC Yellow Taxi medallion pipeline
 
-Status on 2026-12-24: all layers, the job and the tests are written but have not been run on Databricks. The silver rules are provisional until the real data is profiled.
+Status on 2026-12-24: bronze has run on Databricks and its data is profiled. The silver rules are based on those results. Silver, gold and the job have not been run yet.
 
 What this design is based on:
 
 - **Column names and types** were read from the six local Parquet files (January to June 2026).
 - **Zone facts** come from the local `taxi_zone_lookup.csv`.
 - **Code meanings** come from the TLC data dictionary dated 5 November 2026.
-- **Trip data has not been profiled.** This document has no trip row counts. Data quality problems are things to look for, not findings.
+- **Data quality findings** are in [profiling_results.md](profiling_results.md).
 
 ## 1. Overview
 
@@ -44,7 +44,7 @@ Gold is fully rebuilt because the source is small and a rebuild is easy to expla
 | `NOT NULL` and `CHECK` | Enforced | Can be used on silver and gold |
 | Primary and foreign keys | Informational only, not enforced | Keys must be tested with queries |
 
-**Not confirmed:** the Free Edition pages do not say whether Git folders, volumes or Auto Loader are included. Running the setup and bronze notebooks will confirm each one.
+**Confirmed by running it:** volumes and Auto Loader work on Free Edition. The Free Edition pages do not say so directly.
 
 Auto Loader loads the files. It runs with the `availableNow` trigger, which loads everything that is waiting and then stops. Databricks recommends this trigger on serverless, where time-based triggers are not supported.
 
@@ -135,7 +135,7 @@ One row per valid, distinct trip record.
 | `dropoff_datetime` | Same as bronze | `tpep_dropoff_datetime` |
 | `pickup_date` | DATE | From `pickup_datetime` |
 | `pickup_hour` | INT | From `pickup_datetime`, 0 to 23 |
-| `trip_duration_minutes` | DECIMAL(10,2) | Drop-off minus pickup |
+| `trip_duration_minutes` | DECIMAL(10,2) | Drop-off minus pickup. NULL when both times are the same, because vendor 7 does not send a real drop-off time |
 | `passenger_count` | INT | 0 becomes NULL |
 | `trip_distance_miles` | DOUBLE | `trip_distance` |
 | `rate_code_id` | INT | `RatecodeID`; missing or unlisted becomes 99 (unknown) |
@@ -206,7 +206,7 @@ Code values from the TLC dictionary:
 - **`request_source` stops at silver.** Only the June file has it, so a six-month comparison would mislead.
 - **There are no summary tables yet.** Add one only if a real query needs it.
 
-## 7. Data quality problems to look for
+## 7. Data quality rules
 
 What each action means:
 
@@ -214,28 +214,28 @@ What each action means:
 - **Warn:** keep the row and fill `quality_warning`.
 - **Fix:** replace the value using the rule in section 5.3.
 
-These actions are proposals. Confirm them after `03_bronze_profile.sql` shows how common each problem is.
-
-**In the code now:** the Reject rules 1, 2, 3, 6 and 9, the Fix rules, and the warnings that need no limit (zero distance, zero fare, total does not add up, pickup not in the file's month). Rules 5, 8 and the "extremely high" parts of 10 and 14 are not coded, because their limits must come from the real data.
+The rules were chosen after profiling. The evidence for each one is in [profiling_results.md](profiling_results.md).
 
 ### Trip data
 
-| # | Problem | How to check | Proposed action |
+| # | Problem | How to check | Action |
 |---|---|---|---|
 | 1 | Missing pickup or drop-off time | Either is NULL | Reject |
-| 2 | Drop-off at or before pickup | Compare the two times | Reject |
+| 2 | Drop-off before pickup | Compare the two times | Reject |
+| 2a | Drop-off equals pickup | Compare the two times | Warn; duration becomes NULL |
 | 3 | Pickup outside the project period | Before 2026-01-01, or on or after 2026-07-01 | Reject |
 | 4 | Pickup month differs from the file's month | Compare with the file name | Warn |
-| 5 | Very long trips | Look at the spread of durations | Warn; set the limit after profiling |
+| 5 | Very long trips | Over 180 minutes | Warn |
 | 6 | Negative distance | `trip_distance < 0` | Reject |
 | 7 | Zero distance | `trip_distance = 0` | Warn |
-| 8 | Impossibly long distance or high speed | Look at the largest values, and miles per hour | Warn; set the limit after profiling |
-| 9 | Negative fare or total | Amount below 0; look for a matching positive row | Reject; see open decision 1 |
-| 10 | Zero or extremely high fare | Look at both ends of the range | Warn; set the limit after profiling |
-| 11 | `total_amount` does not equal its parts | Compare with the sum of the other nine money columns, within 0.01 | Warn |
+| 8 | Impossibly long distance | Over 100 miles | Warn |
+| 9 | Refund | Two rows for the same trip whose totals add up to 0 | Reject both rows |
+| 9a | Other negative fare or total | Amount below 0 | Reject |
+| 10 | Zero or extremely high fare | 0, or over 500 | Warn |
+| 11 | `total_amount` does not equal its parts | Compare with the sum of the other nine money columns, within 0.01 | None. Vendors report surcharges differently, so use `total_amount` |
 | 12 | Exact duplicate rows | Group by all source columns | Keep one copy |
 | 13 | Missing passenger count, rate code or surcharges | Count NULLs by `payment_type` and vendor | Keep; missing rate code becomes 99 |
-| 14 | Passenger count of 0 or unusually high | Count each value | 0 becomes NULL; Warn if high |
+| 14 | Passenger count of 0 or unusually high | Count each value | 0 becomes NULL; Warn if over 6 |
 | 15 | Codes not in the TLC dictionary | Compare vendor, rate and payment codes with section 6.2 | Fix to unknown |
 | 16 | Zone IDs not in the lookup | Join to zones and find rows with no match | Fix to 264 |
 | 17 | Trips with unknown zones | Count IDs 264 and 265 | Keep |
@@ -279,9 +279,11 @@ Each phase ends with a stop: run the code, paste the output, and review it.
 
 ## 10. Open decisions
 
-1. **Negative amounts.** They may be refunds or corrections of another row. Rejecting them while keeping the original row would overstate revenue. Decide after checking for matching positive rows.
-2. **Limits for warnings** on duration, distance, speed, fare and passenger count. Decide after profiling.
-3. **Catalog name.** Confirm that it is `workspace`.
+None. These were settled on 2026-12-24:
+
+1. **Negative amounts.** Most have a matching positive row, so they are treated as refunds. Both rows are rejected, because together they add up to 0. Negative rows with no match are also rejected.
+2. **Limits for warnings.** See section 7.
+3. **Catalog name.** It is `workspace`.
 
 ## Sources
 

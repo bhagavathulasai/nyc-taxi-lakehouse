@@ -99,8 +99,7 @@ def test_good_trip_is_not_rejected(spark):
 @pytest.mark.parametrize("changes, reason", [
     ({"tpep_pickup_datetime": None}, "missing pickup or dropoff time"),
     ({"tpep_dropoff_datetime": None}, "missing pickup or dropoff time"),
-    ({"tpep_dropoff_datetime": datetime(2026, 1, 5, 9, 0)}, "dropoff is not after pickup"),
-    ({"tpep_dropoff_datetime": datetime(2026, 1, 5, 10, 0)}, "dropoff is not after pickup"),
+    ({"tpep_dropoff_datetime": datetime(2026, 1, 5, 9, 0)}, "dropoff before pickup"),
     ({"tpep_pickup_datetime": datetime(2025, 12, 31, 23, 59)}, "pickup outside project period"),
     ({"tpep_pickup_datetime": datetime(2026, 7, 1, 0, 0),
       "tpep_dropoff_datetime": datetime(2026, 7, 1, 0, 10)}, "pickup outside project period"),
@@ -115,6 +114,27 @@ def test_bad_trips_are_rejected_with_a_reason(spark, changes, reason):
 def test_the_first_broken_rule_is_the_reason(spark):
     trip = make_trip(spark, trip_distance=-1.0, fare_amount=-10.0)
     assert add_reject_reason(trip).first()["reject_reason"] == "negative distance"
+
+
+def test_a_refund_rejects_both_rows(spark):
+    trips = make_trip(spark).union(make_trip(spark, fare_amount=-10.0, total_amount=-14.5))
+    rows = add_reject_reason(trips).collect()
+    assert [row["reject_reason"] for row in rows] == ["cancelled by a refund", "cancelled by a refund"]
+
+
+def test_a_corrected_trip_is_kept_after_a_refund(spark):
+    trips = (
+        make_trip(spark)
+        .union(make_trip(spark, fare_amount=-10.0, total_amount=-14.5))
+        .union(make_trip(spark, fare_amount=8.0, total_amount=12.5))
+    )
+    kept = add_reject_reason(trips).filter("reject_reason IS NULL").collect()
+    assert [row["total_amount"] for row in kept] == [12.5]
+
+
+def test_trips_with_a_zero_total_are_not_refunds(spark):
+    trip = make_trip(spark, fare_amount=0.0, total_amount=0.0)
+    assert add_reject_reason(trip).first()["reject_reason"] is None
 
 
 # ---------- clean_trips ----------
@@ -145,6 +165,15 @@ def test_zero_passengers_becomes_null(spark):
     assert make_clean_trip(spark, passenger_count=0)["passenger_count"] is None
 
 
+def test_same_pickup_and_dropoff_time_is_kept_without_a_duration(spark):
+    same_time = make_trip(spark, tpep_dropoff_datetime=GOOD_TRIP["tpep_pickup_datetime"])
+    assert add_reject_reason(same_time).first()["reject_reason"] is None
+
+    trip = make_clean_trip(spark, tpep_dropoff_datetime=GOOD_TRIP["tpep_pickup_datetime"])
+    assert trip["trip_duration_minutes"] is None
+    assert trip["quality_warning"] == "no duration"
+
+
 # ---------- add_quality_warning ----------
 
 def test_good_trip_has_no_warning(spark):
@@ -154,7 +183,10 @@ def test_good_trip_has_no_warning(spark):
 @pytest.mark.parametrize("changes, warning", [
     ({"trip_distance": 0.0}, "zero distance"),
     ({"fare_amount": 0.0}, "zero fare"),
-    ({"total_amount": 20.0}, "total does not equal its parts"),
+    ({"trip_distance": 100.1}, "very long distance"),
+    ({"tpep_dropoff_datetime": datetime(2026, 1, 5, 13, 1)}, "very long duration"),
+    ({"fare_amount": 500.01}, "very high fare"),
+    ({"passenger_count": 7}, "too many passengers"),
     ({"_source_file": "yellow_tripdata_2026-02.parquet"}, "pickup not in file month"),
 ])
 def test_doubtful_trips_get_a_warning(spark, changes, warning):

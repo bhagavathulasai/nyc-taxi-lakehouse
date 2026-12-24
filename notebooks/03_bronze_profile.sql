@@ -244,3 +244,39 @@ FROM differences
 GROUP BY difference
 ORDER BY total_rows DESC
 LIMIT 15;
+
+-- COMMAND ----------
+
+-- Check 12: which vendor sends the same time for pickup and dropoff?
+-- If these trips have a distance and a fare, they are real trips with a missing dropoff time.
+SELECT
+  VendorID,
+  COUNT(*) AS total_rows,
+  COUNT_IF(tpep_dropoff_datetime = tpep_pickup_datetime) AS same_time,
+  COUNT_IF(tpep_dropoff_datetime = tpep_pickup_datetime AND trip_distance > 0) AS same_time_with_distance
+FROM workspace.bronze.yellow_trips_raw
+GROUP BY VendorID
+ORDER BY VendorID;
+
+-- COMMAND ----------
+
+-- Check 13: does "extra" already include the three surcharges for some vendors?
+-- If so, the total matches only when the surcharges are left out of the sum.
+WITH sums AS (
+  SELECT
+    VendorID,
+    payment_type = 0 AS is_flex_fare,
+    total_amount,
+    fare_amount + extra + mta_tax + tip_amount + tolls_amount + improvement_surcharge AS basic_sum,
+    COALESCE(congestion_surcharge, 0) + COALESCE(Airport_fee, 0) + COALESCE(cbd_congestion_fee, 0) AS surcharges
+  FROM workspace.bronze.yellow_trips_raw
+)
+SELECT
+  VendorID,
+  is_flex_fare,
+  COUNT(*) AS total_rows,
+  COUNT_IF(ROUND(total_amount - basic_sum - surcharges, 2) = 0) AS matches_with_surcharges,
+  COUNT_IF(ROUND(total_amount - basic_sum, 2) = 0) AS matches_without_surcharges
+FROM sums
+GROUP BY VendorID, is_flex_fare
+ORDER BY VendorID, is_flex_fare;

@@ -2,7 +2,7 @@
 
 A bronze, silver and gold pipeline on Databricks Free Edition. It turns NYC Yellow Taxi trip files (January to June 2026) into a star schema and a dashboard.
 
-**Status:** the code is written and tested on made-up data. It has not yet been run on Databricks with the real files, so this README has no results.
+**Status:** bronze has run on Databricks with the real files. Silver, gold and the dashboard have not been run yet.
 
 ## Architecture
 
@@ -38,6 +38,19 @@ Each layer ends with data quality checks. If a check fails, the job stops and th
 5. What are the most popular drop-off zones for each pickup borough?
 
 The queries are in [08_business_queries.sql](notebooks/08_business_queries.sql).
+
+## What the raw data looked like
+
+Bronze holds **22,836,530 trips** from six monthly files, and every file matches its source row for row. Profiling shaped the cleaning rules:
+
+| Finding | Decision |
+|---|---|
+| All 5,825,780 Flex Fare trips have the same five empty columns, and no other trips do | Keep them, because this is how they are reported |
+| 118,356 of the 132,643 rows with a negative total cancel out a matching trip | Treat them as refunds and reject both rows, so revenue is not overstated |
+| 286,176 trips have the same pickup and drop-off time | Keep them, but treat the duration as unknown |
+| The longest trip is recorded as 328,522.2 miles | Keep extreme values, but mark them with a warning |
+
+The full results are in [profiling_results.md](docs/profiling_results.md).
 
 ## Dashboard
 
@@ -84,6 +97,7 @@ notebooks/
   run_tests.py                  runs pytest in Databricks
 tests/test_transformations.py   tests on made-up data
 docs/design.md                  full design
+docs/profiling_results.md       what profiling found
 ```
 
 ## Design decisions
@@ -101,9 +115,10 @@ docs/design.md                  full design
 
 ## Limitations
 
-- **The cleaning rules are provisional.** They cover impossible values only. Limits for extreme fares, distances and durations will be set after profiling the real data.
-- **Negative fares are rejected.** Some may be refunds. If so, the original fare still counts and revenue is overstated.
-- **Exact duplicates are assumed to be errors.** Without a trip ID, two real trips with identical values cannot be told apart.
+- **Refunds are inferred.** The data has no refund flag, so two rows for the same trip that add up to 0 are treated as a refund. Negative rows with no match are rejected on their own.
+- **Rows with a warning are kept**, so averages of distance and duration should leave them out.
+- **Vendors report surcharges differently.** Use `total_amount` for revenue, and do not compare the separate charges between vendors.
+- **Exact duplicates would be removed as errors.** Bronze has none today. Without a trip ID, two real trips with identical values cannot be told apart.
 - **Changing a cleaning rule needs a rebuild.** Drop both silver trip tables and run the job again.
 - **Silver reads all of bronze on every run.** This is simple but would not suit much larger data.
 - **The period is fixed** to January to June 2026 in `transformations.py` and `05_gold_dimensions.sql`.
