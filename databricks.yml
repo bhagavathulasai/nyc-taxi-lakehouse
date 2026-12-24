@@ -1,0 +1,11 @@
+# Tells Databricks that this repo is a bundle: a project with a job defined in code.
+bundle:
+  name: nyc_taxi_pipeline
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
