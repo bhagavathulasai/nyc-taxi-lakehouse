@@ -80,7 +80,6 @@ Of the 22,836,530 trips in bronze, 22,585,427 reached gold. The other 251,103 (a
 
 ![Heatmap of average trips by weekday and hour](docs/images/demand_heatmap.png)
 
-<!-- Waiting for two corrected screenshots. Move these lines out of this comment when they are saved:
 **Daily revenue and its 7-day average**
 
 ![Line chart of daily revenue](docs/images/daily_trend.png)
@@ -88,7 +87,6 @@ Of the 22,836,530 trips in bronze, 22,585,427 reached gold. The other 251,103 (a
 **Top 10 pickup zones by revenue**
 
 ![Bar chart of the top pickup zones](docs/images/top_zones.png)
--->
 
 ## Setup
 
